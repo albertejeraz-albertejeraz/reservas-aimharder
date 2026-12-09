@@ -95,6 +95,21 @@ class AimHarder:
 
     def login(self) -> None:
         self.s.cookies.clear()
+        if os.getenv("DEBUG_CLASES") == "1":
+            g = self.s.get(LOGIN_URL, timeout=20)
+            sp = BeautifulSoup(g.content, "html.parser")
+            for f in sp.find_all("form"):
+                log(f"  DEBUG form action={f.get('action')!r} method={f.get('method')!r} id={f.get('id')!r} "
+                    f"inputs={[(i.get('name'), i.get('type'), i.get('id')) for i in f.find_all(['input','button'])]}")
+            log(f"  DEBUG inputs sueltos={[(i.get('name'), i.get('type'), i.get('id')) for i in sp.find_all('input')][:20]}")
+            log(f"  DEBUG scripts={[sc.get('src') for sc in sp.find_all('script') if sc.get('src')][:20]}")
+            for sc in sp.find_all("script"):
+                t = sc.get_text()
+                for kw in ("login", "ajax", "fetch(", "/api/", "pw", "mail"):
+                    i = t.find(kw)
+                    if i >= 0 and not sc.get("src"):
+                        log(f"  DEBUG js[{kw}]: {t[max(0,i-150):i+250]!r}")
+                        break
         r = self.s.post(
             LOGIN_URL,
             data={"login": "Log in", "mail": self.email, "pw": self.password},
