@@ -116,6 +116,10 @@ class AimHarder:
             timeout=20,
         )
         r.raise_for_status()
+        if os.getenv("DEBUG_CLASES") == "1":
+            j = r.json()
+            log(f"  DEBUG {dia:%d/%m} claves={sorted(j.keys())} n={len(j.get('bookings') or [])} "
+                f"cookies={sorted({(ck.name, ck.domain) for ck in self.s.cookies})}")
         return r.json().get("bookings") or []
 
     def reservar(self, dia: datetime, clase_id: int) -> tuple[bool, str, bool]:
@@ -258,7 +262,7 @@ def buscar_objetivos(api: AimHarder, cfg: dict, ahora: datetime) -> tuple[list, 
         dia = hoy + timedelta(days=d)
         for c in api.clases(dia):
             if os.getenv("DEBUG_CLASES") == "1" and "HYBRID" in str(c.get("className", "")).upper():
-                log("  DEBUG " + json.dumps({k: c.get(k) for k in (
+                log(f"  DEBUG {dia:%a %d/%m} " + json.dumps({k: c.get(k) for k in (
                     "id", "time", "className", "boxName", "bookState", "ocupation",
                     "limit", "waitlist", "enabled", "cancelledId")}, ensure_ascii=False))
             inicio = _inicio_clase(dia, c)
