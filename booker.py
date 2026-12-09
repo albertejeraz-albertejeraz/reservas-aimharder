@@ -17,6 +17,7 @@ Variables de entorno:
 import json
 import os
 import re
+import secrets
 import sys
 import time
 from dataclasses import dataclass
@@ -28,6 +29,8 @@ import requests
 from bs4 import BeautifulSoup
 
 LOGIN_URL = "https://aimharder.com/login"
+LOGIN_API_URL = "https://aimharder.com/api/login"
+SETREFRESH_URL = "https://aimharder.com/setrefresh"
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
@@ -94,42 +97,42 @@ class AimHarder:
         self.s.headers["User-Agent"] = USER_AGENT
 
     def login(self) -> None:
+        """Login con la web nueva de AimHarder (dic 2026).
+
+        1. POST JSON a /api/login -> devuelve data.auth.refreshToken
+        2. GET /setrefresh?token=... -> pone la cookie de sesión 'amhrdrauth' (válida en *.aimharder.com)
+        """
         self.s.cookies.clear()
-        if os.getenv("DEBUG_CLASES") == "1":
-            g = self.s.get(LOGIN_URL, timeout=20)
-            sp = BeautifulSoup(g.content, "html.parser")
-            for f in sp.find_all("form"):
-                log(f"  DEBUG form action={f.get('action')!r} method={f.get('method')!r} id={f.get('id')!r} "
-                    f"inputs={[(i.get('name'), i.get('type'), i.get('id')) for i in f.find_all(['input','button'])]}")
-            log(f"  DEBUG inputs sueltos={[(i.get('name'), i.get('type'), i.get('id')) for i in sp.find_all('input')][:20]}")
-            log(f"  DEBUG scripts={[sc.get('src') for sc in sp.find_all('script') if sc.get('src')][:20]}")
-            for sc in sp.find_all("script"):
-                t = sc.get_text()
-                for kw in ("login", "ajax", "fetch(", "/api/", "pw", "mail"):
-                    i = t.find(kw)
-                    if i >= 0 and not sc.get("src"):
-                        log(f"  DEBUG js[{kw}]: {t[max(0,i-150):i+250]!r}")
-                        break
+        self.s.get(LOGIN_URL, timeout=20)  # cookies iniciales (PHPSESSID, balanceador)
+        huella = secrets.token_hex(25)
         r = self.s.post(
-            LOGIN_URL,
-            data={"login": "Log in", "mail": self.email, "pw": self.password},
+            LOGIN_API_URL,
+            json={"username": self.email, "password": self.password, "fingerprint": huella, "iniframe": 0},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest", "Referer": LOGIN_URL},
             timeout=20,
         )
-        r.raise_for_status()
-        soup = BeautifulSoup(r.content, "html.parser")
+        try:
+            resp = r.json()
+        except ValueError:
+            raise ErrorLogin(f"Respuesta inesperada del login (HTTP {r.status_code}).")
         if os.getenv("DEBUG_CLASES") == "1":
-            txt = r.text.lower()
-            log(f"  DEBUG login: status={r.status_code} url={r.url} historial={[h.status_code for h in r.history]} "
-                f"titulo={soup.title.get_text(strip=True) if soup.title else None!r} "
-                f"cookies={sorted({(ck.name, ck.domain) for ck in self.s.cookies})} "
-                f"logout={'logout' in txt} captcha={'captcha' in txt} "
-                f"inputs={[i.get('name') for i in soup.find_all('input')][:15]} "
-                f"loginErrors={soup.find(id='loginErrors') is not None}")
-        errores = soup.find(id="loginErrors")
-        if errores is not None and errores.get_text(strip=True):
-            raise ErrorLogin(errores.get_text(" ", strip=True))
-        if soup.find("input", attrs={"name": "pw"}) is not None:
-            raise ErrorLogin("El login no se completó (sigue apareciendo el formulario).")
+            datos = resp.get("data") if isinstance(resp, dict) else None
+            log(f"  DEBUG login: HTTP {r.status_code} claves={sorted(resp) if isinstance(resp, dict) else type(resp)} "
+                f"data={sorted(datos) if isinstance(datos, dict) else type(datos)}")
+        token = ((resp.get("data") or {}).get("auth") or {}).get("refreshToken") if isinstance(resp, dict) else None
+        if not token:
+            err = None
+            if isinstance(resp, dict):
+                datos = resp.get("data") if isinstance(resp.get("data"), dict) else {}
+                err = resp.get("error") or resp.get("errorMssg") or resp.get("message") or datos.get("error")
+            raise ErrorLogin(f"Login rechazado (HTTP {r.status_code}): {err or 'sin token; revisa email y contraseña'}")
+        self.s.get(
+            SETREFRESH_URL,
+            params={"redirect": f"https://{self.box_name}.aimharder.com/schedule", "token": token, "fingerprint": huella},
+            timeout=20,
+        )
+        if not any(ck.name == "amhrdrauth" for ck in self.s.cookies):
+            raise ErrorLogin("El login no dejó la cookie de sesión (amhrdrauth).")
         log("Sesión iniciada")
 
     def clases(self, dia: datetime) -> list[dict]:
@@ -167,6 +170,8 @@ class AimHarder:
         msg = resp.get("errorMssg") or resp.get("errorMssgLang")
         if msg:
             return False, str(msg), False
+        if str(resp.get("bookState")) not in ("0", "1"):
+            return False, f"Respuesta sin reserva (bookState={resp.get('bookState')})", False
         return True, f"OK (bookState={resp.get('bookState')})", True
 
 
