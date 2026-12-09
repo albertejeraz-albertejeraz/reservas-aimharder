@@ -9,6 +9,10 @@ on:
         description: "Solo probar (no reserva nada)"
         type: boolean
         default: true
+      debug_clases:
+        description: "Mostrar en el log los datos de las clases HYBRID (diagnóstico)"
+        type: boolean
+        default: false
       probar_avisos:
         description: "Enviar una notificación y un evento de prueba (solo en modo prueba)"
         type: boolean
@@ -32,6 +36,7 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           CALENDAR_WEBHOOK_URL: ${{ secrets.CALENDAR_WEBHOOK_URL }}
           CALENDAR_WEBHOOK_TOKEN: ${{ secrets.CALENDAR_WEBHOOK_TOKEN }}
+          DEBUG_CLASES: ${{ github.event_name == 'workflow_dispatch' && inputs.debug_clases && '1' || '0' }}
           PROBAR_AVISOS: ${{ github.event_name == 'workflow_dispatch' && inputs.probar_avisos && '1' || '0' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
         run: python booker.py

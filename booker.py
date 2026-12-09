@@ -131,6 +131,10 @@ class AimHarder:
             resp = r.json()
         except ValueError:
             return False, "Respuesta no JSON (¿sesión caducada?)", False
+        if os.getenv("DEBUG_CLASES") == "1":
+            log("  DEBUG respuesta book: " + json.dumps(
+                {k: v for k, v in resp.items() if k in ("bookState", "errorMssg", "errorMssgLang", "id")}
+                if isinstance(resp, dict) else str(type(resp)), ensure_ascii=False))
         if resp.get("bookState") == -2:
             return False, "Sin créditos/bonos disponibles", True
         msg = resp.get("errorMssg") or resp.get("errorMssgLang")
@@ -253,6 +257,10 @@ def buscar_objetivos(api: AimHarder, cfg: dict, ahora: datetime) -> tuple[list, 
     for d in range(cfg["dias_antelacion"] + 1):
         dia = hoy + timedelta(days=d)
         for c in api.clases(dia):
+            if os.getenv("DEBUG_CLASES") == "1" and "HYBRID" in str(c.get("className", "")).upper():
+                log("  DEBUG " + json.dumps({k: c.get(k) for k in (
+                    "id", "time", "className", "boxName", "bookState", "ocupation",
+                    "limit", "waitlist", "enabled", "cancelledId")}, ensure_ascii=False))
             inicio = _inicio_clase(dia, c)
             if inicio is None or inicio <= ahora:
                 continue
