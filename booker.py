@@ -102,6 +102,14 @@ class AimHarder:
         )
         r.raise_for_status()
         soup = BeautifulSoup(r.content, "html.parser")
+        if os.getenv("DEBUG_CLASES") == "1":
+            txt = r.text.lower()
+            log(f"  DEBUG login: status={r.status_code} url={r.url} historial={[h.status_code for h in r.history]} "
+                f"titulo={soup.title.get_text(strip=True) if soup.title else None!r} "
+                f"cookies={sorted({(ck.name, ck.domain) for ck in self.s.cookies})} "
+                f"logout={'logout' in txt} captcha={'captcha' in txt} "
+                f"inputs={[i.get('name') for i in soup.find_all('input')][:15]} "
+                f"loginErrors={soup.find(id='loginErrors') is not None}")
         errores = soup.find(id="loginErrors")
         if errores is not None and errores.get_text(strip=True):
             raise ErrorLogin(errores.get_text(" ", strip=True))
