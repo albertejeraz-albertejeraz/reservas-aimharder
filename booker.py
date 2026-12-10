@@ -324,7 +324,8 @@ def buscar_objetivos(api: AimHarder, cfg: dict, ahora: datetime) -> tuple[list, 
     return abiertas, pronto
 
 
-def reservar_con_insistencia(api: AimHarder, obj: Objetivo, tz: ZoneInfo, segundos: int = INSISTIR_SEGUNDOS) -> bool:
+def reservar_con_insistencia(api: AimHarder, obj: Objetivo, tz: ZoneInfo, segundos: int = INSISTIR_SEGUNDOS) -> str:
+    """Devuelve "ok" (reservada ahora), "ya" (ya estabas apuntado, p. ej. por otra ejecución) o "fallo"."""
     limite = max(datetime.now(tz), obj.apertura) + timedelta(seconds=segundos)
     intento = 0
     ultimo = ""
@@ -338,16 +339,31 @@ def reservar_con_insistencia(api: AimHarder, obj: Objetivo, tz: ZoneInfo, segund
             log(f"  intento {intento}: {msg}")
             ultimo = msg
         if ok:
-            return True
+            return "ok"
         if definitivo:
-            return False
+            return "fallo"
+        # Otra ejecución puede haberla reservado ya: AimHarder responde "misma hora" o
+        # "espera unos segundos". Se comprueba antes de seguir insistiendo.
+        if "misma hora" in msg.lower() or intento % 5 == 0:
+            if _apuntado(api, obj):
+                return "ya"
+            if "misma hora" in msg.lower():
+                log("  Tienes otra clase reservada a esa hora")
+                return "fallo"
         if "JSON" in msg:  # probablemente sesión caducada
             try:
                 api.login()
             except Exception as e:  # noqa: BLE001
                 log(f"  no se pudo reconectar: {e}")
         time.sleep(PAUSA_REINTENTO)
-    return False
+    return "ya" if _apuntado(api, obj) else "fallo"
+
+
+def _apuntado(api: AimHarder, obj: Objetivo) -> bool:
+    try:
+        return confirmar(api, obj)
+    except requests.RequestException:
+        return False
 
 
 def confirmar(api: AimHarder, obj: Objetivo) -> bool:
@@ -387,7 +403,11 @@ def main() -> int:
     fallos = []
     for obj in abiertas:
         log(f"Reservando {obj} (ya estaba abierta)")
-        tras_reserva(obj, reservar_con_insistencia(api, obj, tz, segundos=3) and confirmar(api, obj))
+        res = reservar_con_insistencia(api, obj, tz, segundos=3)
+        if res == "ya":
+            log(f"· {obj}: ya la había reservado otra ejecución")
+            continue
+        tras_reserva(obj, res == "ok" and confirmar(api, obj))
 
     for obj in pronto:
         espera = (obj.apertura - datetime.now(tz)).total_seconds()
@@ -398,8 +418,15 @@ def main() -> int:
         espera = (obj.apertura - datetime.now(tz)).total_seconds()
         if espera > 0:
             time.sleep(max(0, espera - 1))
+        if _apuntado(api, obj):
+            log(f"· {obj}: ya la había reservado otra ejecución")
+            continue
         log(f"¡Apertura! Reservando {obj}")
-        ok = reservar_con_insistencia(api, obj, tz) and confirmar(api, obj)
+        res = reservar_con_insistencia(api, obj, tz)
+        if res == "ya":
+            log(f"· {obj}: ya la había reservado otra ejecución")
+            continue
+        ok = res == "ok" and confirmar(api, obj)
         tras_reserva(obj, ok)
         if not ok:
             fallos.append(str(obj))
