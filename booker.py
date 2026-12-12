@@ -42,8 +42,13 @@ USER_AGENT = (
 INSISTIR_SEGUNDOS = 120
 PAUSA_REINTENTO = 0.7
 # Pausas cuando AimHarder pide calma: "Espera unos segundos…" y HTTP 429 (demasiadas peticiones)
-PAUSA_ESPERA = 2.5
+# Las pausas por "Espera unos segundos" crecen (3, 5, 8, 8… s): si se insiste antes,
+# AimHarder vuelve a poner la cuenta a cero y no deja reservar nunca.
+PAUSAS_ESPERA = [3, 5, 8]
 PAUSA_429 = 10
+# Primer intento un poco después de la apertura: un intento adelantado ("más de 5 días")
+# también cuenta para el freno de AimHarder.
+MARGEN_APERTURA = 0.5
 # Si una ejecución llega tarde, aún intenta reservar clases que abrieron hace menos de esto.
 # Pasado este margen no toca la clase, para no volver a reservar algo que hayas cancelado.
 RECUPERAR_HASTA = timedelta(hours=2)
@@ -333,6 +338,7 @@ def reservar_con_insistencia(api: AimHarder, obj: Objetivo, tz: ZoneInfo, segund
     """Devuelve "ok" (reservada ahora), "ya" (ya estabas apuntado, p. ej. por otra ejecución) o "fallo"."""
     limite = max(datetime.now(tz), obj.apertura) + timedelta(seconds=segundos)
     intento = 0
+    esperas = 0
     ultimo = ""
     while datetime.now(tz) <= limite:
         intento += 1
@@ -363,8 +369,9 @@ def reservar_con_insistencia(api: AimHarder, obj: Objetivo, tz: ZoneInfo, segund
         if "429" in msg:
             time.sleep(PAUSA_429)
         elif "espera unos segundos" in msg.lower():
-            # Suele ser que la reserva anterior se está procesando: se comprueba y se baja el ritmo
-            time.sleep(PAUSA_ESPERA)
+            # Freno de AimHarder entre intentos: se baja el ritmo y se comprueba por si entró
+            time.sleep(PAUSAS_ESPERA[min(esperas, len(PAUSAS_ESPERA) - 1)])
+            esperas += 1
             if _apuntado(api, obj):
                 return "ya"
         else:
@@ -440,8 +447,8 @@ def main() -> int:
             time.sleep(espera - 45)
             api.login()  # sesión fresca justo antes de la apertura
         espera = (obj.apertura - datetime.now(tz)).total_seconds()
-        if espera > 0:
-            time.sleep(max(0, espera - 0.3))
+        if espera > -MARGEN_APERTURA:
+            time.sleep(espera + MARGEN_APERTURA)
         if _apuntado(api, obj):
             log(f"· {obj}: ya la había reservado otra ejecución")
             continue
