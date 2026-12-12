@@ -44,7 +44,7 @@ Las notificaciones y el calendario son opcionales: si no configuras esos secreto
 
 - Cada ejecución inicia sesión y revisa las clases de hoy y de los próximos 5 días.
 - Si una clase de la lista abrió hace menos de 2 horas y no estás apuntado (por ejemplo, porque GitHub se retrasó), la reserva en ese momento.
-- Si a una clase se le abre la reserva en los próximos 25 minutos, espera hasta ese segundo y lo intenta durante 2 minutos seguidos.
+- Si a una clase se le abre la reserva en los próximos 15 minutos (así solo una ejecución espera cada apertura), espera hasta ese segundo y lo intenta durante 2 minutos seguidos.
 - Hay dos ejecuciones que cubren cada apertura, por si GitHub se retrasa con una.
 - Si falla una reserva en la apertura (por ejemplo, porque no te quedan créditos), la ejecución sale en rojo y GitHub te manda un email.
 
