@@ -11,7 +11,9 @@ Cada ejecución:
 Variables de entorno:
   AIMHARDER_EMAIL, AIMHARDER_PASSWORD  (obligatorias)
   DRY_RUN=1   -> solo muestra lo que haría, sin reservar
-  VENTANA_ESPERA_MIN  -> minutos hacia delante en los que espera aperturas (por defecto 25)
+  VENTANA_ESPERA_MIN  -> minutos hacia delante en los que espera aperturas (por defecto 15).
+                         Con ejecuciones cada 15 min, así solo UNA ejecución espera cada apertura
+                         (si esperan dos a la vez, AimHarder las frena con "Espera unos segundos" y HTTP 429).
 """
 
 import json
@@ -39,6 +41,9 @@ USER_AGENT = (
 # Cuánto rato insiste tras la apertura y cada cuánto lo intenta
 INSISTIR_SEGUNDOS = 120
 PAUSA_REINTENTO = 0.7
+# Pausas cuando AimHarder pide calma: "Espera unos segundos…" y HTTP 429 (demasiadas peticiones)
+PAUSA_ESPERA = 2.5
+PAUSA_429 = 10
 # Si una ejecución llega tarde, aún intenta reservar clases que abrieron hace menos de esto.
 # Pasado este margen no toca la clase, para no volver a reservar algo que hayas cancelado.
 RECUPERAR_HASTA = timedelta(hours=2)
@@ -282,7 +287,7 @@ def buscar_objetivos(api: AimHarder, cfg: dict, ahora: datetime) -> tuple[list, 
     """Devuelve (abiertas_sin_reservar, que_abren_pronto)."""
     tz = ZoneInfo(cfg["timezone"])
     antelacion = timedelta(days=cfg["dias_antelacion"])
-    ventana = timedelta(minutes=float(os.getenv("VENTANA_ESPERA_MIN", "25")))
+    ventana = timedelta(minutes=float(os.getenv("VENTANA_ESPERA_MIN", "15")))
     hoy = ahora.replace(hour=0, minute=0, second=0, microsecond=0)
 
     abiertas, pronto = [], []
@@ -355,8 +360,16 @@ def reservar_con_insistencia(api: AimHarder, obj: Objetivo, tz: ZoneInfo, segund
                 api.login()
             except Exception as e:  # noqa: BLE001
                 log(f"  no se pudo reconectar: {e}")
-        time.sleep(PAUSA_REINTENTO)
-    return "ya" if _apuntado(api, obj) else "fallo"
+        if "429" in msg:
+            time.sleep(PAUSA_429)
+        elif "espera unos segundos" in msg.lower():
+            # Suele ser que la reserva anterior se está procesando: se comprueba y se baja el ritmo
+            time.sleep(PAUSA_ESPERA)
+            if _apuntado(api, obj):
+                return "ya"
+        else:
+            time.sleep(PAUSA_REINTENTO)
+    return "ya" if confirmar_con_reintentos(api, obj) else "fallo"
 
 
 def _apuntado(api: AimHarder, obj: Objetivo) -> bool:
@@ -364,6 +377,17 @@ def _apuntado(api: AimHarder, obj: Objetivo) -> bool:
         return confirmar(api, obj)
     except requests.RequestException:
         return False
+
+
+def confirmar_con_reintentos(api: AimHarder, obj: Objetivo, veces: int = 5) -> bool:
+    """Comprueba la reserva aunque AimHarder esté respondiendo 429 un rato."""
+    for i in range(veces):
+        try:
+            return confirmar(api, obj)
+        except requests.RequestException as e:
+            log(f"  no se pudo comprobar la reserva ({e}); reintento en {PAUSA_429} s")
+            time.sleep(PAUSA_429)
+    return False
 
 
 def confirmar(api: AimHarder, obj: Objetivo) -> bool:
@@ -407,7 +431,7 @@ def main() -> int:
         if res == "ya":
             log(f"· {obj}: ya la había reservado otra ejecución")
             continue
-        tras_reserva(obj, res == "ok" and confirmar(api, obj))
+        tras_reserva(obj, res == "ok" or confirmar_con_reintentos(api, obj))
 
     for obj in pronto:
         espera = (obj.apertura - datetime.now(tz)).total_seconds()
@@ -417,16 +441,15 @@ def main() -> int:
             api.login()  # sesión fresca justo antes de la apertura
         espera = (obj.apertura - datetime.now(tz)).total_seconds()
         if espera > 0:
-            time.sleep(max(0, espera - 1))
+            time.sleep(max(0, espera - 0.3))
         if _apuntado(api, obj):
             log(f"· {obj}: ya la había reservado otra ejecución")
             continue
         log(f"¡Apertura! Reservando {obj}")
         res = reservar_con_insistencia(api, obj, tz)
-        if res == "ya":
-            log(f"· {obj}: ya la había reservado otra ejecución")
-            continue
-        ok = res == "ok" and confirmar(api, obj)
+        # "ya" aquí casi siempre es nuestra propia reserva, que AimHarder procesó mientras
+        # respondía "Espera unos segundos": se avisa como reservada.
+        ok = res in ("ok", "ya") or confirmar_con_reintentos(api, obj)
         tras_reserva(obj, ok)
         if not ok:
             fallos.append(str(obj))
